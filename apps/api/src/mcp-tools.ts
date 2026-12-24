@@ -150,7 +150,7 @@ const MCP_TOOL_DEFINITIONS = [
         contentMarkdown: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
         notebookId: { type: "string" },
-        expectedRevision: { type: "integer", minimum: 0, description: "Revision returned by get_memo. Required when contentMarkdown is set, so edits made by people in the meantime are merged instead of overwritten." },
+        expectedRevision: { type: "integer", minimum: 0, description: "Revision returned by get_memo. Always pass it with contentMarkdown (required once anyone else has edited the note), so edits made by people in the meantime are merged instead of overwritten." },
         createdAt: { type: "string", format: "date-time" },
         updatedAt: { type: "string", format: "date-time" },
         format: { type: "string", enum: ["all"], description: "Return Markdown, plain text, and editor JSON for prose." },

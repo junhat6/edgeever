@@ -793,8 +793,8 @@ export const updateMemoRecord = retryAtTableCutover(async (
     statements.push(...await rowPageWrites(db, workspaceId, id, effectiveTable,
       syncedRows, deleted, actor, actorLabel, updatedAt));
   }
-  // KSH: hasContentUpdate を足し、ほぼ同時の 2 つの保存が互いを消さないようにする (本家は表だけを守る)。
-  const guardedTableMutation = hasContentUpdate || !!current.row_table_id || sharedRevision !== null || current.shared_table_revision != null || !!currentTable || !!nextTable;
+  // KSH: ほぼ同時の 2 つの保存が互いを消さないよう、文章の保存も守る (本家は表だけ)。commit つきの呼び出しは自前の確認を持つ。
+  const guardedTableMutation = !commit || !!current.row_table_id || sharedRevision !== null || current.shared_table_revision != null || !!currentTable || !!nextTable;
   if (guardedTableMutation) {
     statements.unshift(db.prepare(
       `INSERT INTO ee_table_assertion SELECT 0 WHERE NOT EXISTS (

@@ -160,6 +160,11 @@ const sideOfMemo = (memo: MemoDetail): KshSide => ({
 export const guardKshMcpUpdate = async (c: AppContext, args: Record<string, unknown>) => {
   if (typeof args.contentMarkdown !== "string" || typeof args.memoId !== "string") return args;
   if (!Number.isInteger(args.expectedRevision)) {
+    // 自分 (同じ鍵) しか書いていないノートなら、番号なしでも消える他人の文は無い。
+    const other = await c.env.storage.db.prepare(
+      "SELECT 1 AS found FROM audit_events WHERE entity_type = 'memo' AND entity_id = ? AND actor_id IS NOT ? LIMIT 1",
+    ).bind(args.memoId, c.get("auth").actorId ?? null).first<{ found: number }>();
+    if (!other) return args;
     throw new AppError("expected_revision_required",
       "expectedRevision is required when replacing contentMarkdown. Call get_memo first, edit that text, and pass its revision as expectedRevision (本文を書き換えるときは、get_memo で読んだ revision を expectedRevision に渡してください).", 400);
   }

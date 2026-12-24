@@ -141,7 +141,8 @@ export async function applyCompanionToolAction(context: AppContext, scope: Compa
     if (recovered?.status === "uncertain") return recovered;
     if (wrote) throw new AppError("companion_action_uncertain", "Some changes may have applied but the receipt is unavailable. Inspect your notes; do not repeat the operation.", 409);
     if (error instanceof AppError) throw error;
-    if (/constraint/i.test(String(error))) throw stale();
+    // KSH: 文章の保存も守るようにしたので、先を越された時は制約エラーではなくこの文で届く。
+    if (/constraint|updated elsewhere/i.test(String(error))) throw stale();
     throw new AppError("companion_failed", "The operation could not be completed. Check your notes before trying again.", 503);
   }
 }

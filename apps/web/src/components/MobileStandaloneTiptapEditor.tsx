@@ -1,3 +1,4 @@
+import { KshConflictPanel } from "@/ksh/KshConflictPanel";
 import "katex/dist/katex.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -115,6 +116,7 @@ export const MobileStandaloneTiptapEditor = ({
   });
 
   const {
+    kshMerge,
     memo,
     memoRef,
     contentJsonRef,
@@ -284,6 +286,7 @@ export const MobileStandaloneTiptapEditor = ({
 
       <main className="mobile-editor-main">
         {error && <div className="mobile-editor-error">{error}</div>}
+        {kshMerge.conflict ? <KshConflictPanel conflict={kshMerge.conflict} onResolve={kshMerge.resolve} /> : null}
         <input
           className="mobile-editor-title"
           value={title}

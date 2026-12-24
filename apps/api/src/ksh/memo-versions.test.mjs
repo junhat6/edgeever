@@ -73,7 +73,7 @@ describe("ksh memo versions", () => {
 
   test("AI は番号なしで本文を書き換えられず、古い番号なら合成される", async () => {
     const memo = await create("いち\n\nに");
-    expect((await mcp("mame", "update_memo", { memoId: memo.id, contentMarkdown: "ぜんぶ消す" })).isError).toBe(true);
+    expect((await mcp("mame", "update_memo", { memoId: memo.id, contentMarkdown: "ぜんぶ消す" })).structuredContent.error.code).toBe("expected_revision_required");
     await save("rion", memo, "いち 人が書いた\n\nに");
     const merged = await mcp("mame", "update_memo", { memoId: memo.id, contentMarkdown: "いち\n\nに AI が書いた", expectedRevision: memo.revision });
     expect(merged.isError).toBe(false);

@@ -31,6 +31,11 @@ import {
   type MobileEditorMemoResponse,
   type MobileEditorSaveState,
 } from "@/lib/mobile-editor-standalone";
+import { patchEditorContent } from "@/ksh/patch-editor";
+import { kshApi } from "@/ksh/ksh-api";
+import { useKshLiveMerge } from "@/ksh/useKshLiveMerge";
+import { useVisiblePulse } from "@/ksh/useKshPulse";
+import { isMemoSaveConflictError } from "@/lib/memo-save-conflict";
 import { getMemoUpdateQueueId, isMemoUpdateAlreadyApplied, queueMemoUpdate, shouldQueueMemoSaveError } from "@/lib/sync-queue";
 
 type ListNotebooksResponse = {
@@ -71,6 +76,9 @@ export function useMobileStandaloneEditorPersistence({
   const currentSavePromiseRef = useRef<Promise<boolean> | null>(null);
   const lastSavedSnapshotRef = useRef("");
   const backgroundSavePendingRef = useRef(false);
+  const kshApplyingRef = useRef(false);
+  // ほかの人の版を取り込むと、サーバーの編集セッションは前の版のままになる。次の保存の前に取り直す。
+  const kshSessionStaleRef = useRef(false);
   const saveNowRef = useRef<({ keepalive }?: { keepalive?: boolean }) => Promise<boolean>>(async () => false);
 
   const setSaveStateStable = useCallback((nextState: MobileEditorSaveState) => {
@@ -157,6 +165,7 @@ export function useMobileStandaloneEditorPersistence({
   }, [memoId, readLocalDraft]);
 
   const handleEditorDocUpdate = useCallback((nextDoc: TiptapDoc) => {
+    if (kshApplyingRef.current) return;
     contentJsonRef.current = nextDoc;
     dirtyRef.current = true;
     persistLocalDraft();
@@ -243,6 +252,49 @@ export function useMobileStandaloneEditorPersistence({
     setSaveStateStable("dirty");
   }, [clearPersistedDrafts, currentSnapshot, persistLocalDraft, setSaveStateStable]);
 
+  // KSH: ほかの人の新しい版を、書きかけと合成して入れる (パソコンの画面と同じ部品)。
+  const kshMerge = useKshLiveMerge({
+    getMemo: () => saveStateRef.current === "loading" ? null : memoRef.current,
+    getLive: () => ({ title: titleRef.current, tags: parseMobileEditorTags(tagsTextRef.current), contentJson: contentJsonRef.current }),
+    isReady: () => !savingRef.current && !backgroundSavePendingRef.current && Boolean(editor && !editor.isDestroyed && !editor.view.composing),
+    hasLocalEdits: async () => dirtyRef.current,
+    apply: (next, remote, dirty) => {
+      kshApplyingRef.current = true;
+      try { patchEditorContent(editor!, next.contentJson); } finally { kshApplyingRef.current = false; }
+      contentJsonRef.current = editor!.getJSON() as TiptapDoc;
+      if (titleRef.current !== next.title) { titleRef.current = next.title; setTitle(next.title); }
+      if (parseMobileEditorTags(tagsTextRef.current).join() !== next.tags.join()) { tagsTextRef.current = next.tags.join(", "); setTagsText(tagsTextRef.current); }
+      memoRef.current = remote;
+      setMemo(remote);
+      kshSessionStaleRef.current = true;
+      setError(null);
+      dirtyRef.current = dirty;
+      if (dirty) {
+        persistLocalDraft();
+        setSaveStateStable("dirty");
+        window.setTimeout(() => void saveNowRef.current(), 0);
+      } else {
+        lastSavedSnapshotRef.current = currentSnapshot();
+        void clearPersistedDrafts(remote.id);
+        setSaveStateStable("saved");
+      }
+    },
+    onConflict: () => setSaveStateStable("error"),
+    onResolved: async () => undefined,
+  });
+  const absorbKshRemote = kshMerge.absorb;
+  const kshCursorRef = useRef<number | null>(null);
+  useVisiblePulse(async () => {
+    const pulse = await kshApi.pulse(kshCursorRef.current);
+    if (memoId && (kshCursorRef.current === null || pulse.more || pulse.changed.some((item) => item.id === memoId))) {
+      const current = memoRef.current;
+      if (!current) return;
+      const data = await requestMobileEditorJson<MobileEditorMemoResponse>(`/api/v1/memos/${encodeURIComponent(memoId)}`);
+      absorbKshRemote(data.memo);
+    }
+    kshCursorRef.current = pulse.cursor;
+  }, Boolean(memoId));
+
   const sendBackgroundSave = useCallback(() => {
     const currentMemo = memoRef.current;
     if (!currentMemo || currentMemo.isDeleted || !dirtyRef.current) {
@@ -253,6 +305,10 @@ export function useMobileStandaloneEditorPersistence({
     const payload = buildSavePayload(currentMemo);
     const body = JSON.stringify(payload);
     const snapshot = currentSnapshot();
+    if (kshSessionStaleRef.current) {
+      void queueMemoUpdate({ memoId: currentMemo.id, ...payload }); // 一覧の画面が合成して送る
+      return true;
+    }
 
     // A direct save supersedes an older retry for this memo. The local draft remains
     // durable until the server response is confirmed, so removing the retry cannot
@@ -276,7 +332,7 @@ export function useMobileStandaloneEditorPersistence({
       .then((data) => applySavedMemo(data.memo, snapshot))
       .catch((saveError) => {
         persistLocalDraft();
-        if (shouldQueueMemoSaveError(saveError)) {
+        if (shouldQueueMemoSaveError(saveError) || isMemoSaveConflictError(saveError)) {
           void queueMemoUpdate({ memoId: currentMemo.id, ...payload });
         }
         setSaveStateStable("local-draft");
@@ -299,9 +355,11 @@ export function useMobileStandaloneEditorPersistence({
         contentJson: normalizeMobileEditorDoc(data.memo),
       });
 
+      backgroundSavePendingRef.current = false;
+      // KSH: ここで番号だけ進めて送ると、その間のほかの人の文を消してしまう。
+      if (remoteSnapshot !== currentSnapshot() && absorbKshRemote(data.memo)) return;
       memoRef.current = data.memo;
       setMemo(data.memo);
-      backgroundSavePendingRef.current = false;
 
       if (remoteSnapshot === currentSnapshot()) {
         lastSavedSnapshotRef.current = remoteSnapshot;
@@ -318,7 +376,7 @@ export function useMobileStandaloneEditorPersistence({
       persistLocalDraft();
       setSaveStateStable("local-draft");
     }
-  }, [clearPersistedDrafts, currentSnapshot, persistLocalDraft, setSaveStateStable]);
+  }, [absorbKshRemote, clearPersistedDrafts, currentSnapshot, persistLocalDraft, setSaveStateStable]);
 
   const saveNow = useCallback(
     async ({ keepalive = false }: { keepalive?: boolean } = {}) => {
@@ -349,6 +407,14 @@ export function useMobileStandaloneEditorPersistence({
 
       try {
         payload = buildSavePayload(currentMemo);
+        if (kshSessionStaleRef.current) {
+          const { editSession } = await requestMobileEditorJson<{ editSession: MemoEditSession }>(
+            `/api/v1/memos/${encodeURIComponent(currentMemo.id)}/edit-sessions`, { method: "POST", body: JSON.stringify({}) });
+          editSessionRef.current = editSession;
+          // その間にまた進んでいたら、この保存は 409 で止まり、下の合成に回る。
+          kshSessionStaleRef.current = editSession.baseRevision !== currentMemo.revision;
+          payload = { ...payload, editSessionId: editSession.id };
+        }
         await localDb.syncQueue.delete(getMemoUpdateQueueId(currentMemo.id)).catch(() => undefined);
         currentSavePromiseRef.current = (async () => {
           const data = await requestMobileEditorJson<MobileEditorMemoResponse>(`/api/v1/memos/${encodeURIComponent(currentMemo.id)}`, {
@@ -364,6 +430,15 @@ export function useMobileStandaloneEditorPersistence({
         return await currentSavePromiseRef.current;
       } catch (saveError) {
         persistLocalDraft();
+        if (payload && isMemoSaveConflictError(saveError)) {
+          if (leavingRef.current) {
+            await queueMemoUpdate({ memoId: currentMemo.id, ...payload }); // 一覧の画面に戻ってから合成して送る
+            return true;
+          }
+          const remote = await requestMobileEditorJson<MobileEditorMemoResponse>(`/api/v1/memos/${encodeURIComponent(currentMemo.id)}`).catch(() => null);
+          setSaveStateStable("dirty");
+          if (remote && absorbKshRemote(remote.memo)) return false;
+        }
         if (payload && shouldQueueMemoSaveError(saveError)) {
           await queueMemoUpdate({ memoId: currentMemo.id, ...payload });
           setError(null);
@@ -379,7 +454,7 @@ export function useMobileStandaloneEditorPersistence({
         currentSavePromiseRef.current = null;
       }
     },
-    [applySavedMemo, buildSavePayload, currentSnapshot, persistLocalDraft, setSaveStateStable, t],
+    [absorbKshRemote, applySavedMemo, buildSavePayload, currentSnapshot, persistLocalDraft, setSaveStateStable, t],
   );
 
   useEffect(() => {
@@ -606,7 +681,8 @@ export function useMobileStandaloneEditorPersistence({
           draft = null;
           queuedUpdate = undefined;
         }
-        const useDraft = Boolean(draft && (queuedUpdate || Date.parse(draft.updatedAt || "") >= Date.parse(data.memo.updatedAt || "")));
+        const useDraft = Boolean(draft && (queuedUpdate || Date.parse(draft.updatedAt || "") >= Date.parse(data.memo.updatedAt || "")
+          || (draft.expectedRevision !== undefined && draft.expectedRevision < data.memo.revision)));
         const queuedPayload =
           queuedUpdate && queuedUpdate.kind === "memo.update"
             ? (queuedUpdate.payload as MemoUpdateSyncPayload)
@@ -615,7 +691,13 @@ export function useMobileStandaloneEditorPersistence({
           queuedPayload && !useDraft && queuedUpdate && !isMemoUpdateAlreadyApplied(data.memo, queuedUpdate),
         );
 
-        setMemo(data.memo);
+        // KSH: 前の版の上に書いた下書きは、土台もその版にしてから今の版と合成する。
+        const localBase = useDraft ? draft?.expectedRevision : useQueuedPayload ? queuedPayload?.expectedRevision : undefined;
+        const openedMemo = localBase !== undefined && localBase < data.memo.revision
+          ? { ...data.memo, revision: localBase, contentHash: queuedPayload?.expectedContentHash ?? "" } : data.memo;
+        memoRef.current = openedMemo;
+        setMemo(openedMemo);
+        if (openedMemo !== data.memo) window.setTimeout(() => absorbKshRemote(data.memo), 0);
 
         if (useDraft && draft) {
           setTitle(draft.title || "");
@@ -680,7 +762,7 @@ export function useMobileStandaloneEditorPersistence({
         initialFocusTimerRef.current = null;
       }
     };
-  }, [draftKey, editor, focusEditorAfterLoad, memoId, readBestLocalDraft, scheduleMetadataSave, setSaveStateStable, t]);
+  }, [absorbKshRemote, draftKey, editor, focusEditorAfterLoad, memoId, readBestLocalDraft, scheduleMetadataSave, setSaveStateStable, t]);
 
   useEffect(() => {
     const handlePageHide = () => {
@@ -746,6 +828,7 @@ export function useMobileStandaloneEditorPersistence({
   }, [memoId, persistLocalDraft, persistReturnPreview, reconcileBackgroundSave, saveNow, sendBackgroundSave]);
 
   return {
+    kshMerge,
     memo,
     memoRef,
     contentJsonRef,

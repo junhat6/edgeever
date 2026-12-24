@@ -67,7 +67,7 @@ export const syncStaleMemoUpdate = async (payload: MemoUpdateSyncPayload): Promi
   const mine = sideOfPayload(payload);
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const { memo: remote } = await api.getMemo(payload.memoId);
-    if (!isKshMergeable(remote)) return null;
+    if (!remote || !isKshMergeable(remote)) return null;
     const base = await baseSideFor(payload.memoId, payload.expectedRevision);
     if (!base) return null;
     const result = kshMerge(base, mine, sideOfMemo(remote));
