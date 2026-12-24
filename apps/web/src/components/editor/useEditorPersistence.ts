@@ -25,6 +25,7 @@ import { LOCAL_DATABASE_INTERRUPTED_EVENT, localDb, type MemoUpdateSyncPayload }
 import { isLocalMemoId } from "@/lib/local-mirror";
 import { getMemoSaveConflictInfoFromQueueItem, type MemoSaveConflictInfo } from "@/lib/memo-save-conflict";
 import type { EdgeEverRepository } from "@/lib/repository";
+import { canAdvanceBase } from "@/ksh/stale-sync";
 import { MEMO_SYNC_ACKNOWLEDGED_EVENT } from "@/lib/sync-events";
 import { getMemoUpdateQueueId, queueMemoUpdate } from "@/lib/sync-queue";
 import { parseTagsText } from "@/lib/utils";
@@ -211,6 +212,7 @@ export function useEditorPersistence({
 
       return localDb.drafts.put({
         memoId: currentMemo.id,
+        expectedRevision: currentMemo.revision,
         title: nextTitle,
         tagsText: nextTagsText,
         contentJson: useMobilePlainTextEditor
@@ -332,7 +334,7 @@ export function useEditorPersistence({
   useEffect(() => {
     const advanceMemoSyncBase = (syncedMemo: MemoDetail | null | undefined) => {
       const currentMemo = memoRef.current;
-      if (!syncedMemo || currentMemo?.id !== syncedMemo.id || syncedMemo.revision < currentMemo.revision) {
+      if (!syncedMemo || currentMemo?.id !== syncedMemo.id || syncedMemo.revision < currentMemo.revision || !canAdvanceBase(syncedMemo)) {
         return;
       }
 
@@ -598,6 +600,7 @@ export function useEditorPersistence({
         await queueMemoUpdate(failure.payload);
         await localDb.drafts.put({
           memoId: failure.payload.memoId,
+          expectedRevision: failure.payload.expectedRevision,
           title: failure.payload.title,
           tagsText: failure.tagsText,
           contentJson: failure.payload.contentJson,
@@ -903,6 +906,7 @@ export function useEditorPersistence({
     persistCurrentDraft,
     markDirty,
     getCurrentMarkdownForAi,
+    getCurrentContentJson,
     characterCount,
     handleMarkdownSourceChange,
     handleCopyMemoId,

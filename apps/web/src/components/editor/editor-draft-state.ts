@@ -107,7 +107,9 @@ export const resolveEditorDraftState = ({
   const draftUpdatedAt = draft ? Date.parse(draft.updatedAt) : 0;
   const remoteUpdatedAt = Date.parse(memo.updatedAt);
   const draftHasLocalChanges = Boolean(draft && !isLocalDraftEquivalentToMemo(memo, draft));
-  const useDraft = Boolean(draft && draftHasLocalChanges && (queuedUpdate || draftUpdatedAt >= remoteUpdatedAt));
+  const useDraft = Boolean(draft && draftHasLocalChanges && (queuedUpdate || draftUpdatedAt >= remoteUpdatedAt
+    // KSH: 前の版の上の書きかけは、時刻が古くても捨てずに合成へ回す。
+    || (draft.expectedRevision !== undefined && draft.expectedRevision < memo.revision)));
   const queuedPayload = queuedUpdate?.kind === "memo.update"
     ? queuedUpdate.payload as MemoUpdateSyncPayload
     : null;

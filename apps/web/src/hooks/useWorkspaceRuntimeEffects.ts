@@ -1,3 +1,4 @@
+import { useKshPulse } from "@/ksh/useKshPulse";
 import {
   useCallback,
   useEffect,
@@ -432,6 +433,7 @@ export function useWorkspaceRuntimeEffects({
     };
   }, [setSyncSummary]);
 
+  useKshPulse({ scope: localDataScope, refreshWorkspace: refreshWorkspaceFromServer });
   useWorkspaceSyncLifecycle({
     failedSyncCount: syncSummaryError,
     backgroundRefreshKey: localDataScope,

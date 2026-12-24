@@ -331,7 +331,8 @@ export const WorkspaceApp = ({
     startupNotebookTarget,
     pendingCreatedMemoIdRef,
     pendingQuickSwitcherMemoIdRef,
-    syncSummaryTotal: queuedSync.syncSummary.total,
+    // KSH: 確認待ちの 1 件があっても、ほかの資料の更新は取り込む。
+    syncSummaryTotal: queuedSync.syncSummary.total - queuedSync.syncSummary.conflict,
     syncSummaryError: queuedSync.syncSummary.error,
     runQueuedSync: queuedSync.runQueuedSync,
     setSyncSummary: queuedSync.setSyncSummary,

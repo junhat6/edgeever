@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ksh-merge": "./src/ksh-merge.ts",
     "./table": "./src/table.ts",
     "./client-id": "./src/client-id.ts",
     "./diagram-canvas": "./src/diagram-canvas.ts",

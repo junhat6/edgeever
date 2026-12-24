@@ -1,3 +1,6 @@
+import { KshChangesPanel } from "@/ksh/KshChangesPanel";
+import { KshConflictPanel } from "@/ksh/KshConflictPanel";
+import { useKshEditorCollab } from "@/ksh/useKshEditorCollab";
 import { useRef, useState, useEffect, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
@@ -425,6 +428,16 @@ const RichEditorPane = ({
     t,
   });
 
+  const kshCollab = useKshEditorCollab({
+    memoId: memo?.id, editorRef, memoRef, editSessionRef, hydratingRef, hydratedMemoIdRef, memoFieldsRef, setMemoFields,
+    saveMutationPending: persistence.saveMutationPending,
+    saveState: saveStatus.saveState, setSaveState: saveStatus.setSaveState, setSaveConflictInfo: saveStatus.setSaveConflictInfo,
+    hasUnsavedChangesRef: saveStatus.hasUnsavedChangesRef, setHasUnsavedChanges: saveStatus.setHasUnsavedChanges,
+    markDirtyStatus: saveStatus.markDirtyStatus, getCurrentContentJson: persistence.getCurrentContentJson,
+    useMarkdownSourceEditor, hydrateMarkdownSource: mdMode.hydrateMarkdownSource, markdownSourceEditorRef: mdMode.markdownSourceEditorRef,
+    useMobilePlainTextEditor: prefs.useMobilePlainTextEditor, setMobilePlainText, mobileTextAreaRef,
+  });
+
   const selectionAi = useEditorSelectionAi({
     memoId: memo?.id,
     editor,
@@ -476,6 +489,7 @@ const RichEditorPane = ({
     setMarkdownSource: mdMode.setMarkdownSource,
     clearMarkdownSnapshot: mdMode.clearMarkdownSnapshot,
     hydrateMarkdownSource: mdMode.hydrateMarkdownSource,
+    onKshRemoteMemo: kshCollab.absorb,
     resetMarkdownMode: mdMode.resetMarkdownMode,
     title,
     tagsText,
@@ -718,7 +732,7 @@ const RichEditorPane = ({
           savedQuietly={chrome.savedQuietly}
           saveStatusLabel={chrome.saveStatusLabel}
           saveStatusReason={persistence.saveStatusReason}
-          saveConflictReason={persistence.saveConflictReason}
+          saveConflictReason={kshCollab.conflict ? null : persistence.saveConflictReason}
           storageSaveError={persistence.storageSaveError}
           saveMutationPending={persistence.saveMutationPending}
           conflictActionPending={persistence.conflictActionPending}
@@ -831,6 +845,9 @@ const RichEditorPane = ({
           onCopyLocalDraft={persistence.handleCopyLocalDraft}
           onRetrySave={persistence.mutateSave}
         />
+
+        {kshCollab.conflict?.memoId === memo.id ? <KshConflictPanel conflict={kshCollab.conflict} onResolve={kshCollab.resolve} /> : null}
+        {isTrashView || sharedOwnerLabel ? null : <KshChangesPanel memo={memo} />}
 
         <EditorPaneCanvas
           memo={memo}

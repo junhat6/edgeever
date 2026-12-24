@@ -1,3 +1,4 @@
+import { noteOwnSave } from "@/ksh/stale-sync";
 import type { NotebookUpdateInput } from "@edgeever/shared";
 import { assertLocalMemoSnapshot } from "./local-memo-guard";
 import { localizeDefaultMemoTemplate } from "@edgeever/shared/memo-template-seeds";
@@ -749,6 +750,7 @@ export const createWebRepository = (scope: string): EdgeEverRepository => {
 
   async updateMemo(memo, input, options) {
     const payload: MemoUpdateSyncPayload = { ...input, memoId: memo.id };
+    noteOwnSave(memo.id, payload);
     const updated = await runLocalDatabaseOperationWithRecovery(() =>
       localDb.transaction("rw", [localDb.memos, localDb.syncQueue], async () => {
         if (options?.guardLocalSnapshot) {

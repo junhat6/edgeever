@@ -80,6 +80,7 @@ type UseEditorHydrationParams = {
   setMarkdownSource: ReturnType<typeof useEditorMarkdownMode>["setMarkdownSource"];
   clearMarkdownSnapshot: ReturnType<typeof useEditorMarkdownMode>["clearMarkdownSnapshot"];
   hydrateMarkdownSource: ReturnType<typeof useEditorMarkdownMode>["hydrateMarkdownSource"];
+  onKshRemoteMemo: (memo: MemoDetail) => boolean;
   resetMarkdownMode: ReturnType<typeof useEditorMarkdownMode>["resetMarkdownMode"];
   title: string;
   tagsText: string;
@@ -142,6 +143,7 @@ export function useEditorHydration({
   setMarkdownSource,
   clearMarkdownSnapshot,
   hydrateMarkdownSource,
+  onKshRemoteMemo,
   resetMarkdownMode,
   title,
   tagsText,
@@ -495,10 +497,14 @@ export function useEditorHydration({
       setHydratedEditorMemoId(memo.id);
     }
 
+    // KSH: ほかの人の新しい版は、書きかけと合成して入れる。
+    if (sameMemo && previousMemo && onKshRemoteMemo(memo)) return;
+
     // While the user still has unsaved keystrokes, ignore memo prop churn entirely
     // unless the incoming snapshot is strictly fresher (e.g. another device).
     if (sameMemo && hasUnsavedChangesRef.current && !memo.isDeleted) {
-      if (previousMemo && shouldAcceptRemoteMemoDetail(previousMemo, memo)) {
+      // KSH: 番号の違う版は、合成せずに土台にしない (相手の文を消してしまう)。
+      if (previousMemo && previousMemo.revision === memo.revision && shouldAcceptRemoteMemoDetail(previousMemo, memo)) {
         memoRef.current = memo;
       }
       return;
@@ -616,6 +622,12 @@ export function useEditorHydration({
       }
       // Draft cleanup is async; the selected memo may have changed meanwhile.
       if (cancelled || editingMemoIdRef.current !== memo.id) return;
+      // KSH: 前の版の上に書いた下書きなら、土台もその版にしておき、開き終えてから今の版と合成する。
+      const localBase = resolvedDraft.source === "queue" ? queuedPayload?.expectedRevision : resolvedDraft.source === "draft" ? draft?.expectedRevision : undefined;
+      if (localBase !== undefined && localBase < memo.revision) {
+        memoRef.current = { ...memo, revision: localBase, contentHash: queuedPayload?.expectedContentHash ?? "" };
+        window.setTimeout(() => onKshRemoteMemo(memo), 0);
+      }
       const {
         title: nextTitle,
         tagsText: nextTagsText,

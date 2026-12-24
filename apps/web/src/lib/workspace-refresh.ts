@@ -4,7 +4,7 @@ import type { MemoDetail } from "@edgeever/shared";
 export type WorkspaceRefreshMode = "background" | "manual";
 export type WorkspaceMemoView = "notebook" | "trash" | "shared";
 
-export const DEFERRED_MEMO_SYNC_DELAY_MS = 30_000;
+export const DEFERRED_MEMO_SYNC_DELAY_MS = 2_000; // KSH: 本家は 30_000。ほかの人に数秒で届くようにする
 export const BACKGROUND_WORKSPACE_REFRESH_INTERVAL_MS = 5 * 60_000;
 export const BACKGROUND_WORKSPACE_REFRESH_LEASE_MS = BACKGROUND_WORKSPACE_REFRESH_INTERVAL_MS * 2;
 export const BACKGROUND_WORKSPACE_REFRESH_COALESCE_MS = 1_000;

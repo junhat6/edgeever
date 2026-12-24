@@ -103,6 +103,7 @@ import {
 import { registerPluginDistributionRoutes } from "./plugin-distribution-routes";
 import { registerPosterRenderRoutes } from "./poster-render-routes";
 import { registerSyncRoutes } from "./sync-routes";
+import { guardKshMcpUpdate, registerKshRoutes } from "./ksh/memo-versions";
 import { registerSharedTableRoutes } from "./shared-table-routes";
 import { registerMemoRoutes } from "./memo-routes";
 import { registerScheduledTaskRoutes } from "./scheduled-task-routes";
@@ -446,6 +447,7 @@ registerSyncRoutes(app, {
   mapMemoDetail: (...args) => mapMemoDetail(...args),
 });
 registerSharedTableRoutes(app);
+registerKshRoutes(app);
 registerImportRoutes(app);
 registerTagRoutes(app);
 registerVideoResolveRoutes(app);
@@ -495,7 +497,7 @@ registerBackupRoutes(app, {
 
 registerMcpRoutes(app, {
   authenticateRequest: (...args) => authenticateRequest(...args),
-  callTool: (...args) => callMcpTool(...args),
+  callTool: async (c, auth, name, args) => callMcpTool(c, auth, name, name === "update_memo" ? await guardKshMcpUpdate(c, args) : args),
 });
 
 

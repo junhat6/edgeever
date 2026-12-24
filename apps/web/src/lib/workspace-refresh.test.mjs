@@ -14,8 +14,8 @@ import {
 } from "./workspace-refresh.ts";
 
 describe("refreshWorkspaceData", () => {
-  it("uses a fixed 30-second delay for uploading memo edits", () => {
-    assert.equal(DEFERRED_MEMO_SYNC_DELAY_MS, 30_000);
+  it("uses a short fixed delay for uploading memo edits (KSH)", () => {
+    assert.equal(DEFERRED_MEMO_SYNC_DELAY_MS, 2_000);
   });
 
   it("uses a shared five-minute background refresh interval", () => {

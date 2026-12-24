@@ -37,6 +37,8 @@ import { notebookDeleteIdsFromPayload } from "@/lib/notebook-delete";
 import { notebookUpdateFromPayload } from "@/lib/notebook-update";
 import { acknowledgeNotebookId, hasTemporaryNotebookDependency, notebookRemapTables, repairQueuedNotebookReferences } from "@/lib/notebook-id-remap";
 
+import { isKshMerged, isStaleAfterMerge, markForeignSave, syncStaleMemoUpdate } from "@/ksh/stale-sync";
+
 export type { SyncQueueSummary, SyncRunResult } from "@edgeever/shared";
 export type SyncQueueResult = MemoDetail | Notebook | MemoTemplate | Resource | null;
 export type MemoUpdateAcknowledgement = "completed" | "rebased" | "stale";
@@ -94,7 +96,7 @@ export const putMemoUpdateQueueItem = async (payload: MemoUpdateSyncPayload, sco
   // A previous in-flight save may already have advanced this queue row to a
   // newer acknowledged server base. A local autosave that started just
   // before that acknowledgement must not move the successor back again.
-  const nextPayload = existingPayload && (existingPayload.expectedRevision > payload.expectedRevision ||
+  const nextPayload = existingPayload && !isStaleAfterMerge(payload.memoId, payload.expectedRevision) && (existingPayload.expectedRevision > payload.expectedRevision ||
     (payload.tableBase && existingPayload.expectedRevision === payload.expectedRevision && existingPayload.expectedContentHash === payload.expectedContentHash))
     ? {
         ...payload,
@@ -577,7 +579,7 @@ const acknowledgeClaimedQueueItem = (item: SyncQueueItem, result: SyncQueueResul
           await localDb.drafts.delete(item.memoId);
         }
       }
-      if (memo && item.scope) {
+      if (memo && item.scope && !isKshMerged(memo)) {
         const stored = await localDb.memos.get([item.scope, item.memoId]);
         if (stored && memo.revision > stored.revision) {
           await localDb.memos.put({ ...stored, revision: memo.revision, contentHash: memo.contentHash });
@@ -595,6 +597,9 @@ const acknowledgeClaimedQueueItem = (item: SyncQueueItem, result: SyncQueueResul
     ) {
       return "stale";
     }
+
+    // KSH: 合成で相手の文が混ざった版。後から来た自分の下書きは番号を進めず、次の送信で改めて合成する。
+    if (isKshMerged(memo)) return "rebased";
 
     const claimedPayload = item.payload as MemoUpdateSyncPayload;
     const successorPayload = current.payload as MemoUpdateSyncPayload;
@@ -865,6 +870,8 @@ const syncQueueItem = async (item: SyncQueueItem): Promise<SyncQueueResult> => {
   }
   const currentBase = { revision: editSession.baseRevision, contentHash: editSession.baseContentHash };
   if (!isMemoSyncBaseCurrent(currentBase, payload)) {
+    const merged = await syncStaleMemoUpdate(payload);
+    if (merged) return merged;
     throw new ApiRequestError(
       "Note changed before the offline draft could sync.",
       409,
@@ -881,7 +888,12 @@ const syncQueueItem = async (item: SyncQueueItem): Promise<SyncQueueResult> => {
     contentJson: payload.contentJson as TiptapDoc,
     contentMarkdown: payload.contentMarkdown,
     tags: payload.tags,
+  }).catch(async (error: unknown) => {
+    const memo = getMemoSaveConflictInfo(error) ? await syncStaleMemoUpdate(payload) : null;
+    if (!memo) throw error;
+    return { memo };
   });
+  markForeignSave(data.memo, payload);
 
   return data.memo;
 };
