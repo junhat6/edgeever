@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, "1/4", "2/4", "3/4", "4/4", integration, 同時編集]
+        part: [checks, "1/4", "2/4", "3/4", "4/4", integration, 同時編集 A B C, 同時編集 D E F, 同時編集 G H I]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -83,21 +83,26 @@ jobs:
         run: bash ksh/test.sh ${{ matrix.part }}
       - if: matrix.part == 'integration'
         run: bun run test:integration
-      - if: matrix.part == '同時編集'
+      - if: startsWith(matrix.part, '同時編集')
         env:
+          PART: ${{ matrix.part }}
           KSH_E2E_SHOTS: ${{ runner.temp }}/shots
+          KSH_E2E_URL: http://127.0.0.1:8787 # 本番と同じ、ビルド済みの画面。開発用の 5173 は CI の機械には重すぎる
         run: |
           set -euo pipefail
           mkdir -p "$KSH_E2E_SHOTS"
           bunx playwright install --with-deps chromium
-          (bun run dev > "$KSH_E2E_SHOTS/dev.log" 2>&1 &)
-          for _ in $(seq 90); do curl -fs -o /dev/null http://127.0.0.1:8787/api/health && curl -fs -o /dev/null http://127.0.0.1:5173/ && break; sleep 2; done
+          bun run build:web
+          bun run dev:prepare
+          (bun run dev:api:local > "$KSH_E2E_SHOTS/dev.log" 2>&1 &)
+          for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8787/api/health && break; sleep 1; done
           bun ksh/e2e/setup.mjs
-          node ksh/e2e/collab.mjs
-      - if: failure() && matrix.part == '同時編集'
+          # shellcheck disable=SC2086
+          node ksh/e2e/collab.mjs ${PART#同時編集 }
+      - if: failure() && startsWith(matrix.part, '同時編集')
         uses: actions/upload-artifact@v4
         with:
-          name: shots
+          name: shots-${{ strategy.job-index }}
           path: ${{ runner.temp }}/shots
           retention-days: 7
 
