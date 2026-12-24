@@ -3,6 +3,7 @@
 # 1 つの process に大勢のテストが同居するとモックが混ざって落ちるので、落ちたファイルだけ 1 つずつ流し直して判定する。
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+unset GITHUB_ACTIONS # あると bun の出力の形が変わり、落ちたファイルを拾えない
 part="${1%/*}"; parts="${1#*/}"; out="$(mktemp -d)"
 if [ -n "${CI:-}" ]; then
   # 本家のテストの一部は本家の workflow を読む。このリポジトリには置かないので、テストの間だけ借りる。
