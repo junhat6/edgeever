@@ -89,7 +89,7 @@ describe("ksh memo versions", () => {
   });
 
   test("ノートブックを絞った鍵でも、書ける場所なら合成し、書けない場所の文は漏らさない", async () => {
-    const limit = (value) => sqlite.query("UPDATE api_tokens SET notebook_access_json = ? WHERE id = 'tok_bot'").run(JSON.stringify(value));
+    const limit = (value) => sqlite.query("UPDATE api_tokens SET notebook_access_json = ?, notebook_access_level = 'write' WHERE id = 'tok_bot'").run(JSON.stringify(value));
     const memo = await create("いち\n\nに");
     await save("rion", memo, "いち ひみつ\n\nに");
     const update = (contentMarkdown) => mcp("bot", "update_memo", { memoId: memo.id, contentMarkdown, expectedRevision: memo.revision });
