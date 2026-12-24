@@ -88,6 +88,19 @@ describe("ksh memo versions", () => {
     expect(versions.map((version) => version.actor)).toEqual(["りおん", "まめの AI", "AI (bot)"]);
   });
 
+  test("ノートブックを絞った鍵でも、書ける場所なら合成し、書けない場所の文は漏らさない", async () => {
+    const limit = (value) => sqlite.query("UPDATE api_tokens SET notebook_access_json = ? WHERE id = 'tok_bot'").run(JSON.stringify(value));
+    const memo = await create("いち\n\nに");
+    await save("rion", memo, "いち ひみつ\n\nに");
+    const update = (contentMarkdown) => mcp("bot", "update_memo", { memoId: memo.id, contentMarkdown, expectedRevision: memo.revision });
+    limit([]);
+    const denied = await update("いち 別の文\n\nに");
+    expect([denied.isError, JSON.stringify(denied).includes("ひみつ")]).toEqual([true, false]);
+    limit([{ notebookId: "nb", read: true, write: true }]);
+    expect((await update("いち\n\nに AI")).isError).toBe(false);
+    expect((await call("rion", "GET", `/api/v1/memos/${memo.id}`)).memo.contentMarkdown.trim()).toBe("いち ひみつ\n\nに AI");
+  });
+
   test("変わった物だけを短く返す", async () => {
     const { cursor } = await call("rion", "GET", "/api/v1/ksh/pulse");
     const memo = await create("いち");

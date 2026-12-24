@@ -9,7 +9,7 @@ import { notFound } from "../http-errors";
 import { getMemoDetail } from "../memo-query-service";
 import { getWorkspaceId, requireUser } from "../request-auth";
 import type { DatabaseAdapter } from "../storage-contract";
-import { resolveRequestNotebookAccess } from "../token-notebook-access";
+import { hasNotebook, resolveRequestNotebookAccess } from "../token-notebook-access";
 
 type VersionRow = {
   revision: number; title: string | null; tags_json: string; content_json: string | null;
@@ -168,10 +168,11 @@ export const guardKshMcpUpdate = async (c: AppContext, args: Record<string, unkn
     throw new AppError("expected_revision_required",
       "expectedRevision is required when replacing contentMarkdown. Call get_memo first, edit that text, and pass its revision as expectedRevision (本文を書き換えるときは、get_memo で読んだ revision を expectedRevision に渡してください).", 400);
   }
-  if ((await resolveRequestNotebookAccess(c)).restricted) return args; // 見えないノートの文を返さない
   const db = c.env.storage.db;
   const current = await getMemoDetail(db, getWorkspaceId(c), args.memoId);
   if (!current || current.isDeleted || current.revision === args.expectedRevision) return args;
+  // 書けないノートは、ここで中身に触れず、本家の確認に断らせる。
+  if (!hasNotebook(await resolveRequestNotebookAccess(c), "write", current.notebookId)) return args;
   const base = await getKshVersion(db, current.id, args.expectedRevision as number);
   if (!base || base.content_json === null) return args; // 土台が無ければ、本家の「競合」で止まる
   const baseSide = sideOf(base);
