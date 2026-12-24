@@ -128,6 +128,7 @@ export const KshChangesPanel = ({ memo }: { memo: MemoDetail }) => {
             {runs === null ? <p>読み込んでいます…</p> : runs.length ? <RunList runs={runs} />
               : <p>{open === "recent" ? "前に開いてから、ほかの人の変更はありません。" : "まだ変更の記録がありません。"}</p>}
           </div>
+          <a href="https://github.com/junhat6/edgeever" target="_blank" rel="noreferrer" className="border-t border-slate-200 p-3 text-xs text-slate-600 underline">この改造版のソースコード (AGPL-3.0)</a>
         </aside>
       ) : (
         <button type="button" onClick={() => setOpen(total > 0 ? "recent" : "all")}
