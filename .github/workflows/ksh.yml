@@ -93,9 +93,11 @@ jobs:
           mkdir -p "$KSH_E2E_SHOTS"
           bunx playwright install --with-deps chromium
           bun run build:web
+          bun run dev:prepare
           (bun run dev:api:local > "$KSH_E2E_SHOTS/dev.log" 2>&1 &)
-          for _ in $(seq 90); do curl -fs -o /dev/null http://127.0.0.1:8787/api/health && break; sleep 2; done
+          for _ in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8787/api/health && break; sleep 1; done
           bun ksh/e2e/setup.mjs
+          # shellcheck disable=SC2086
           node ksh/e2e/collab.mjs ${PART#同時編集 }
       - if: failure() && startsWith(matrix.part, '同時編集')
         uses: actions/upload-artifact@v4

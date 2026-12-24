@@ -38,7 +38,7 @@ PR を出し、テストが通ったら merge する。テストを消す・飛�
 ## 手元で動かす
 
 ```sh
-bun install && bun run dev      # http://127.0.0.1:5173 (作り物の資料だけ)
+bun install && bun run build:web && bun run dev   # http://127.0.0.1:5173 (作り物の資料だけ)
 bun ksh/e2e/setup.mjs           # 作り物の 3 アカウント
 node ksh/e2e/collab.mjs         # 3 人の同時編集をブラウザで確かめる
 bash ksh/test.sh 1/1            # 本家のテスト
