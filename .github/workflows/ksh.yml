@@ -1,0 +1,159 @@
+name: ksh-docs
+
+# https://ksh-docs.junhat6.com を動かす、ただ 1 つの workflow。
+# 毎週月曜 4:17 (JST) に本家の最新の正式版を取り込み、テストが全部通ったときだけ main に入れて本番へ出す。
+# main に push したときも、同じテストを通ってから出る。ぶつかる・落ちると止まり、本番は前の版のまま動く。
+on:
+  schedule:
+    - cron: "17 19 * * 0"
+  workflow_dispatch: # 今すぐ取り込む・出し直す
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ksh-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: false
+
+env:
+  LIVE: https://ksh-docs.junhat6.com
+
+jobs:
+  prepare:
+    name: 本家の取り込み
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+      needed: ${{ steps.pick.outputs.needed }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          needed=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            tag="$(gh api repos/tianma-if/edgeever/releases/latest --jq .tag_name)"
+            echo "本家 $tag / 今 $(cat ksh/UPSTREAM)" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$tag" != "$(cat ksh/UPSTREAM)" ]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              bash ksh/merge-upstream.sh "$tag" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+              git push --force origin "HEAD:refs/heads/upstream/$tag"
+            elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
+              live="$(curl -fsS --retry 3 "$LIVE/api/health" | jq -r .build || echo unknown)"
+              [ "$live" != "$(git rev-parse HEAD | cut -c1-12)" ] || needed=false
+            fi
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: テスト ${{ matrix.part }}
+    needs: prepare
+    if: needs.prepare.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, "1/4", "2/4", "3/4", "4/4", integration, 同時編集]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile || { sleep 20; bun install --frozen-lockfile; }
+      - if: matrix.part == 'checks'
+        run: bun run lint && bun run build:cloudflare
+      - if: contains(matrix.part, '/')
+        run: bash ksh/test.sh ${{ matrix.part }}
+      - if: matrix.part == 'integration'
+        run: bun run test:integration
+      - if: matrix.part == '同時編集'
+        env:
+          KSH_E2E_SHOTS: ${{ runner.temp }}/shots
+        run: |
+          set -euo pipefail
+          mkdir -p "$KSH_E2E_SHOTS"
+          bunx playwright install --with-deps chromium
+          (bun run dev > "$KSH_E2E_SHOTS/dev.log" 2>&1 &)
+          for _ in $(seq 90); do curl -fs -o /dev/null http://127.0.0.1:8787/api/health && curl -fs -o /dev/null http://127.0.0.1:5173/ && break; sleep 2; done
+          bun ksh/e2e/setup.mjs
+          node ksh/e2e/collab.mjs
+      - if: failure() && matrix.part == '同時編集'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+
+  deploy:
+    name: 本番へ
+    needs: [prepare, test]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://ksh-docs.junhat6.com
+    permissions:
+      contents: write
+    env:
+      SHA: ${{ needs.prepare.outputs.sha }}
+      WORKERS_CI_COMMIT_SHA: ${{ needs.prepare.outputs.sha }}
+      EDGE_EVER_WORKER_NAME: ksh-docs
+      EDGE_EVER_WORKERS_DEV: "false"
+      EDGE_EVER_D1_DATABASE_NAME: ksh-docs
+      EDGE_EVER_R2_BUCKET_NAME: ksh-docs-resources
+      EDGE_EVER_CUSTOM_DOMAIN: ksh-docs.junhat6.com
+      EDGE_EVER_DEPLOYMENT_URL: https://ksh-docs.junhat6.com
+      EDGE_EVER_DEPLOYMENT_TRIGGER: github_actions
+      EDGE_EVER_DEPLOYMENT_METHOD: github_actions
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 通った版を main に入れる
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git push origin "$SHA:refs/heads/main"
+          git push origin --delete "upstream/$(cat ksh/UPSTREAM)" 2>/dev/null || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile && bun run build:cloudflare
+      - name: 出す
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EDGE_EVER_USE_EXISTING_AUTH_SECRET: "true"
+        run: |
+          echo "出す直前の時刻 (D1 を戻すときの目印): $(date -u +%FT%TZ)" | tee -a "$GITHUB_STEP_SUMMARY"
+          bun run deploy:ci
+      - name: 本番が新しい版になったか
+        run: |
+          for _ in 1 2 3 4 5 6 7 8 9; do
+            live="$(curl -fsS "$LIVE/api/health" | jq -r .build || true)"
+            [ "$live" = "${SHA:0:12}" ] && echo "本番 $live / 本家 $(cat ksh/UPSTREAM)" | tee -a "$GITHUB_STEP_SUMMARY" && exit 0
+            sleep 10
+          done
+          echo "::error::本番 $live / 出したい版 ${SHA:0:12}"; exit 1
