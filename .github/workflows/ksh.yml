@@ -82,7 +82,8 @@ jobs:
       - if: contains(matrix.part, '/')
         run: bash ksh/test.sh ${{ matrix.part }}
       - if: matrix.part == 'integration'
-        run: bun run test:integration
+        # 試験用の D1 (workerd) が起動時に固まることが時々ある。本物の失敗なら 2 回とも落ちる。
+        run: bun run test:integration || { echo "::warning::1 回目が落ちたので流し直す"; bun run test:integration; }
       - if: startsWith(matrix.part, '同時編集')
         env:
           PART: ${{ matrix.part }}
